@@ -26,7 +26,7 @@
                 <span class="jerry-icon"></span>
                 <span class="fw-bold">charity: water</span>
             </div>
-            <div class="d-flex align-items-center gap   -2">
+            <div class="d-flex align-items-center gap-2">
                 <a class="link-dark small text-decoration-underline" href="https://www.charitywater.org/"
                     target="_blank" rel="noopener">Learn more</a>
             </div>
@@ -40,14 +40,14 @@
                 <div class="card hud-card shadow-sm">
                     <div class="card-body">
                         <div class="d-flex align-items-center justify-content-between mb-2">
-                            <h5 class="mb-0">Scoot for Water: <span class="text-muted">Drop Dash</span></h5>
+                            <h1 class="h5 mb-0">Scoot for Water: <span class="text-muted">Drop Dash</span></h1>
                             <span class="badge text-bg-light">v1.0</span>
                         </div>
 
                         <!-- Difficulty Selector -->
                         <div class="mb-3">
-                            <label class="small text-muted d-block mb-1">Difficulty</label>
-                            <div class="btn-group w-100">
+                            <span id="difficultyLabel" class="small text-muted d-block mb-1">Difficulty</span>
+                            <div class="btn-group w-100" role="radiogroup" aria-labelledby="difficultyLabel" aria-describedby="diffRules">
                                 <input type="radio" class="btn-check" name="difficulty" id="diffEasy" value="easy"
                                     autocomplete="off">
                                 <label class="btn btn-outline-secondary btn-sm" for="diffEasy">Easy</label>
@@ -94,7 +94,8 @@
                                 <small id="progressPct">0%</small>
                             </div>
                             <div class="progress">
-                                <div id="progressBar" class="progress-bar progress-bar-cw" style="width:0%"></div>
+                                <div id="progressBar" role="progressbar" aria-label="Well progress" aria-valuenow="0"
+                                    class="progress-bar progress-bar-cw" style="width:0%"></div>
                             </div>
                         </div>
 
@@ -115,10 +116,9 @@
                         <hr />
                         <p class="small mb-1 fw-semibold">How to play</p>
                         <ul class="small mb-0">
-                            <li>Move left/right (← → or A/D, or drag/touch) to catch <strong>yellow cans</strong>.</li>
-                            <li>Catching cans earns points and fills the Well; <strong>hazards</strong> reduce score and
-                                progress.</li>
-                            <li>Reach the goal % before time runs out to win!</li>
+                            <li>Use ← →, A/D, or drag the cart to catch <strong>yellow cans</strong>. You can also tap a can directly.</li>
+                            <li>Cans fill the well. Avoid <strong>hazards</strong> to keep your streak.</li>
+                            <li>Fill the well to 100% before time runs out to win!</li>
                         </ul>
                     </div>
                 </div>
@@ -143,7 +143,7 @@
                             <div class="wheel-back"></div>
                         </div>
                         <div id="confetti-layer"></div>
-                        <div id="milestone" class="milestone"></div>
+                        <div id="milestone" class="milestone" role="status"></div>
                     </div>
                 </div>
             </div>

@@ -4,11 +4,10 @@ const state = {
     score: 0,
     combo: 0,
     bestCombo: 0,
-    bestPctByMode: { easy: 0, normal: 0, hard: 0 },
-    progress: 0, // 0..progressGoal (can exceed for animation ease)
+    bestProgressByMode: { easy: 0, normal: 0, hard: 0 },
+    progress: 0, // water units, up to the current difficulty’s goal
     timer: 60,
     spawnInterval: 900,
-    hazardChance: 0.25,
     items: new Set(),
     rafId: null,
     spawnId: null,
@@ -81,15 +80,14 @@ const resetBtn = $('#resetBtn');
 const muteBtn = $('#muteBtn');
 const difficultyRadios = document.querySelectorAll('input[name="difficulty"]');
 const playerEl = document.getElementById('player');
-const player = { x: 0, y: 0, w: 80, h: 32, speed: 380 };
+const player = { x: null, y: 0, w: 80, h: 32, speed: 380 };
 const keys = { left: false, right: false };
 
 // ---- Layout & input ----
 function layoutPlayer() {
-    const rect = gameArea.getBoundingClientRect();
-    player.y = rect.height - 14 - player.h;
-    if (player.x === 0) player.x = (rect.width - player.w) / 2;
-    player.x = clamp(player.x, 0, rect.width - player.w);
+    const maxX = gameArea.clientWidth - player.w;
+    player.y = gameArea.clientHeight - 14 - player.h;
+    player.x = clamp(player.x ?? maxX / 2, 0, maxX);
     updatePlayerEl();
 }
 function updatePlayerEl() {
@@ -104,11 +102,16 @@ function intersects(obj) {
 let dragging = false;
 function moveToPointer(e) {
     const rect = gameArea.getBoundingClientRect();
-    const targetX = e.clientX - rect.left - player.w / 2;
-    player.x = clamp(targetX, 0, rect.width - player.w);
+    const targetX = e.clientX - rect.left - gameArea.clientLeft - player.w / 2;
+    player.x = clamp(targetX, 0, gameArea.clientWidth - player.w);
     updatePlayerEl();
 }
-gameArea.addEventListener('pointerdown', (e) => { dragging = true; moveToPointer(e); });
+gameArea.addEventListener('pointerdown', (e) => {
+    if (!state.running) return;
+    dragging = true;
+    moveToPointer(e);
+});
+window.addEventListener('pointercancel', () => dragging = false);
 window.addEventListener('pointerup', () => dragging = false);
 gameArea.addEventListener('pointermove', (e) => { if (dragging) moveToPointer(e); });
 
@@ -120,6 +123,7 @@ function getKeyDirection(e) {
 }
 
 window.addEventListener('keydown', (e) => {
+    if (!state.running || e.altKey || e.ctrlKey || e.metaKey) return;
     const { isLeft, isRight } = getKeyDirection(e);
     if (isLeft) { keys.left = true; e.preventDefault(); }
     if (isRight) { keys.right = true; e.preventDefault(); }
@@ -130,6 +134,11 @@ window.addEventListener('keyup', (e) => {
     if (isRight) keys.right = false;
 });
 window.addEventListener('resize', layoutPlayer);
+window.addEventListener('blur', clearInput);
+
+function clearInput() {
+    keys.left = keys.right = dragging = false;
+}
 
 // ---- Persistence ----
 function saveToLocal(key, value) {
@@ -142,13 +151,10 @@ function loadFromLocal(key, fallback = '0') {
 
 state.bestCombo = parseInt(loadFromLocal('sfw_best_combo'), 10) || 0;
 ['easy', 'normal', 'hard'].forEach(d => {
-    state.bestPctByMode[d] = parseInt(loadFromLocal(`sfw_best_pct_${d}`), 10) || 0;
+    state.bestProgressByMode[d] = parseInt(loadFromLocal(`sfw_best_pct_${d}`), 10) || 0;
 });
 
-bestComboEl.textContent = state.bestCombo;
-
 // ---- Audio (SFX files) ----
-const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
 
 const sfx = (() => {
     const files = {
@@ -170,7 +176,7 @@ const sfx = (() => {
         if (state.muted) return;
         const a = bank[name];
         if (a && a.readyState >= 2) {
-            try { a.currentTime = 0; a.play(); } catch { }
+            try { a.currentTime = 0; a.play().catch(() => {}); } catch { }
         }
     }
     return { play };
@@ -229,18 +235,28 @@ function getFeedbackPosition(obj) {
     };
 }
 
+// Existing sfw_best_pct_* saves contain raw units. Convert only for display.
+function percentFull(units) {
+    return 100 * units / getSettings().progressGoal;
+}
+
 function updateHUD() {
+    const percent = Math.round(percentFull(state.progress));
+    bestComboEl.textContent = state.bestCombo;
     scoreEl.textContent = state.score;
     comboEl.textContent = 'x' + state.combo;
     timerEl.textContent = state.timer;
-    progressBar.style.width = state.progress + '%';
-    progressPct.textContent = Math.round(state.progress) + '%';
-    bestPctEl.textContent = `${state.bestPctByMode[state.difficulty]}%`;
+    progressBar.style.width = percent + '%';
+    progressBar.setAttribute('aria-valuenow', percent);
+    progressPct.textContent = percent + '%';
+    bestPctEl.textContent = Math.round(percentFull(state.bestProgressByMode[state.difficulty])) + '%';
 }
+let milestoneTimeout;
 function showMilestone(text) {
+    clearTimeout(milestoneTimeout);
     milestone.textContent = text;
     milestone.style.display = 'inline-block';
-    setTimeout(() => milestone.style.display = 'none', 2000);
+    milestoneTimeout = setTimeout(() => milestone.style.display = 'none', 2000);
 }
 function addBadge(text) {
     const chip = document.createElement('span');
@@ -264,15 +280,15 @@ const MILESTONE_THRESHOLDS = [
 ];
 
 function resetMilestones() {
+    clearTimeout(milestoneTimeout);
+    milestone.style.display = 'none';
     MILESTONE_THRESHOLDS.forEach((_, i) => checkMilestones[`m${i}`] = false);
     badgesEl.innerHTML = '';
 }
 
 function checkMilestones() {
-    const p = state.progress;
-    const settings = getSettings();
-
-    if (p >= settings.progressGoal) { endGame(true); return; }
+    const p = percentFull(state.progress);
+    if (p >= 100) { endGame(true); return; }
 
     MILESTONE_THRESHOLDS.forEach((m, i) => {
         const key = `m${i}`;
@@ -285,19 +301,19 @@ function checkMilestones() {
 }
 
 // ---- Win/Lose ----
-function saveBestPercent() {
-    const settings = getSettings();
-    const pct = Math.min(Math.round(state.progress), settings.progressGoal);
-    if (pct > state.bestPctByMode[state.difficulty]) {
-        state.bestPctByMode[state.difficulty] = pct;
-        saveToLocal(`sfw_best_pct_${state.difficulty}`, pct);
+function saveBestProgress() {
+    if (state.progress > state.bestProgressByMode[state.difficulty]) {
+        state.bestProgressByMode[state.difficulty] = state.progress;
+        saveToLocal(`sfw_best_pct_${state.difficulty}`, state.progress);
     }
 }
 
 function endGame(won) {
     state.running = false;
     stopLoops();
-    saveBestPercent();
+    saveBestProgress();
+    pauseBtn.disabled = true;
+    difficultyRadios.forEach(radio => radio.disabled = false);
 
     const settings = getSettings();
     const diffLabel = settings.label;
@@ -311,27 +327,31 @@ function endGame(won) {
           <a class="btn btn-outline-dark" href="https://www.charitywater.org/donate" target="_blank" rel="noopener">Donate</a>`
         ));
     } else {
-        sfx.play('hit');
+        sfx.play('fail');
         setOverlay(true, createOverlayHTML(
             'Time\'s up!',
-            `You made it to <strong>${Math.round(state.progress)}%</strong> with a score of <strong>${state.score}</strong> on <strong>${diffLabel}</strong> mode.`,
+            `You made it to <strong>${Math.round(percentFull(state.progress))}%</strong> with a score of <strong>${state.score}</strong> on <strong>${diffLabel}</strong> mode.`,
             `<button class="btn btn-cw" id="playAgain">Try Again</button>
           <a class="btn btn-outline-dark" href="https://www.charitywater.org/" target="_blank" rel="noopener">Learn more</a>`
         ));
     }
 
+    $('#playAgain').focus();
     $('#playAgain').onclick = () => { sfx.play('click'); resetGame(true); };
     updateHUD();
 }
 
 // ---- Spawning ----
 function handleItemInteraction(obj) {
+    // A tap and a collision can happen during the same collection animation.
+    if (!state.running || !state.items.delete(obj)) return;
     const pos = getFeedbackPosition(obj);
     if (!obj.isHazard) {
         onCollect(pos.x, pos.y);
         obj.el.classList.add('collected');
-        setTimeout(() => removeItem(obj), 300);
+        setTimeout(() => obj.el.remove(), 300);
     } else {
+        obj.el.remove();
         onHazard(pos.x, pos.y);
     }
 }
@@ -354,10 +374,7 @@ function spawnItem() {
     const obj = { el, x, y: -64, w, h: w, speed, isHazard };
 
     // Click-to-collect / hit
-    el.addEventListener('click', (e) => {
-        if (!state.running) return;
-        handleItemInteraction(obj);
-    });
+    el.addEventListener('click', () => handleItemInteraction(obj));
 
     gameArea.appendChild(el);
     state.items.add(obj);
@@ -375,7 +392,7 @@ function onCollect(labelX, labelY) {
     // Combo bonus every 5
     if (state.combo > 0 && state.combo % 5 === 0) {
         adjustProgress(settings.comboBonusProgress);
-        feedbackLabel(labelX, labelY, `+${settings.comboBonusProgress}% Combo!`);
+        feedbackLabel(labelX, labelY, `+${settings.comboBonusProgress} water!`);
     } else {
         feedbackLabel(labelX, labelY, '+1');
     }
@@ -393,7 +410,7 @@ function onHazard(labelX, labelY) {
 
     if (settings.hitProgressPenalty > 0) {
         adjustProgress(-settings.hitProgressPenalty);
-        feedbackLabel(labelX, labelY, `–${settings.hazardScorePenalty} & –${settings.hitProgressPenalty}%`, true);
+        feedbackLabel(labelX, labelY, `–${settings.hazardScorePenalty} & –${settings.hitProgressPenalty} water`, true);
     } else {
         feedbackLabel(labelX, labelY, `–${settings.hazardScorePenalty}`, true);
     }
@@ -436,7 +453,7 @@ function frame(now) {
         // Collision
         if (intersects(obj)) {
             handleItemInteraction(obj);
-            removeItem(obj);
+            if (!state.running) return;
             continue;
         }
 
@@ -484,23 +501,26 @@ function stopLoops() {
     if (state.spawnId) clearInterval(state.spawnId);
     if (state.tickId) clearInterval(state.tickId);
     state.rafId = state.spawnId = state.tickId = null;
+    frame.last = null;
+    clearInput();
 }
 
 // ---- Game lifecycle ----
 function explainDifficulty() {
     const s = getSettings();
-    diffRules.innerHTML =
-        `<span class="text-muted">
-      Goal: <strong>${s.progressGoal}%</strong> • Time: <strong>${s.timer}s</strong> • Progress/Can: <strong>${s.progressPerCan}%</strong> •
-      Miss: <strong>-${s.missPenalty}%</strong> • Hazard: <strong>-${s.hazardScorePenalty} pt${s.hazardScorePenalty > 1 ? 's' : ''}${s.hitProgressPenalty > 0 ? ` & -${s.hitProgressPenalty}%` : ''}</strong> •
-      Combo bonus every <strong>5</strong> cans: <strong>+${s.comboBonusProgress}%</strong>
-     </span>`;
+    const units = n => n === 1 ? '1 unit' : n + ' units';
+    const points = s.hazardScorePenalty === 1 ? '1 point' : s.hazardScorePenalty + ' points';
+    diffRules.textContent = `Fill ${s.progressGoal} water units in ${s.timer}s. `
+        + `Each can adds ${s.progressPerCan} units, with ${s.comboBonusProgress} extra every 5 in a row. `
+        + `A miss costs ${units(s.missPenalty)}. A hazard costs ${points} and ${units(s.hitProgressPenalty)}.`;
 }
 
 function resetGame(autoStart = false) {
     stopLoops();
     state.items.forEach(obj => obj.el.remove());
     state.items.clear();
+    gameArea.querySelectorAll('.collected, .float-label').forEach(el => el.remove());
+    difficultyRadios.forEach(radio => radio.disabled = false);
 
     // Read selected difficulty
     const selectedDiff = document.querySelector('input[name="difficulty"]:checked');
@@ -513,8 +533,7 @@ function resetGame(autoStart = false) {
         combo: 0,
         progress: 0,
         timer: settings.timer,
-        spawnInterval: settings.spawnInterval,
-        hazardChance: settings.hazardChance
+        spawnInterval: settings.spawnInterval
     });
 
     updateHUD();
@@ -528,18 +547,17 @@ function resetGame(autoStart = false) {
     const diffLabel = settings.label;
     setOverlay(!autoStart, createOverlayHTML(
         'Ready to help fill the well?',
-        `Difficulty: <strong>${diffLabel}</strong> — Goal <strong>${settings.progressGoal}%</strong>, ${settings.timer}s, ${settings.progressPerCan}% per can<br>Catch cans, avoid hazards, and hit milestones to learn impact facts.`,
+        `Difficulty: <strong>${diffLabel}</strong> · ${settings.progressGoal} water units in ${settings.timer}s<br>Catch cans, avoid hazards, and hit milestones to learn impact facts.`,
         `<button class="btn btn-cw" id="playAgain">Start Game</button>`
     ));
     $('#playAgain')?.addEventListener('click', () => { sfx.play('click'); startGame(); });
     if (autoStart) startGame();
-
-    bestPctEl.textContent = `${state.bestPctByMode[state.difficulty]}%`;
 }
 
 function startGame() {
     if (state.running) return;
     state.running = true;
+    difficultyRadios.forEach(radio => radio.disabled = true);
     setOverlay(false);
     startBtn.disabled = true;
     pauseBtn.disabled = resetBtn.disabled = false;
@@ -566,13 +584,12 @@ muteBtn.onclick = () => {
     muteBtn.classList.toggle('btn-outline-dark', isMuted);
     muteBtn.textContent = isMuted ? 'Unmute' : 'Mute';
     saveToLocal('sfw_muted', isMuted ? '1' : '0');
-    if (audioCtx.state === 'suspended') audioCtx.resume();
 };
 
 // Difficulty change listener - reset game when difficulty changes (only between games)
 difficultyRadios.forEach(radio => {
     radio.addEventListener('change', () => {
-        if (!state.running && state.timer > 0) resetGame(false);
+        resetGame(false);
     });
 });
 
