@@ -61,6 +61,7 @@ body {
     background: #ffffff;
     height: min(62vh, 640px);
     min-height: 420px;
+    touch-action: none;
 }
 
 .can {
@@ -92,6 +93,7 @@ body {
 }
 
 .can.collected {
+    pointer-events: none;
     animation: collect 300ms ease-out forwards;
 }
 
@@ -128,9 +130,8 @@ body {
     position: absolute;
     width: 80px;
     height: 32px;
-    left: 50%;
+    left: calc(50% - 40px);
     bottom: 14px;
-    transform: translateX(-50%);
 }
 
 /* Main platform/cart body */
